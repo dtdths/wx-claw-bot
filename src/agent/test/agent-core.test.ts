@@ -145,6 +145,22 @@ test("agent: 首条消息回引导语（R5 绑定信号，非 LLM）", async () 
   assert.equal(ilink.sent[0]!.text, DEFAULT_ONBOARDING_TEXT);
 });
 
+test("agent(诊断): 未报昵称第二条消息不再回引导语（R5 首条才是绑定信号，后续用兜底名正常处理）", async () => {
+  const stub = new StubLLM(() => ({ text: "回答" }));
+  const { ilink } = await makeAgent({
+    profiles: [{ sourceAccountId: "bot-2", fromUserId: "u-2", nick: "小李" }],
+    llm: stub,
+  });
+  // 第一条（未报昵称）→ 引导语（R5 绑定信号，仅此一次）
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-9", text: "hello", sessionKey: "ct-9", timestamp: "2026-08-26T01:00:00.000Z" }) });
+  assert.equal(ilink.sent[0]!.text, DEFAULT_ONBOARDING_TEXT, "首条回引导语");
+  // 第二条（同成员，仍未报昵称）→ 不得再回引导语；应正常转发给其他已绑定成员（兜底名）
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-9", text: "今天天气不错", sessionKey: "ct-9", timestamp: "2026-08-26T02:00:00.000Z" }) });
+  const last = ilink.sent[ilink.sent.length - 1]!;
+  assert.notEqual(last.text, DEFAULT_ONBOARDING_TEXT, "第二条不再回引导语");
+  assert.equal(last.toUserId, "u-2", "转发给其他已绑定成员（兜底名）");
+});
+
 test("agent: 「我是小明」→ 画像落库 + 改昵称强制广播（R3 谁受影响谁看见 / R5）", async () => {
   const { ilink, memory } = await makeAgent({
     profiles: [{ sourceAccountId: "bot-2", fromUserId: "u-2", nick: "小李" }],

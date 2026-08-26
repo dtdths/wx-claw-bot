@@ -50,6 +50,8 @@ export class Agent {
   private readonly toolDeps: ToolDeps;
   /** P5：按「账号+用户」记忆最近 sessionKey（内存，不落库——D5 记忆永不出现 token） */
   private readonly recentSession = new Map<string, string>();
+  /** R5：已发过首绑引导的成员（按 memberId 键；进程内存，重启后首条会再引导一次——可后续持久化） */
+  private readonly onboarded = new Set<string>();
 
   constructor(opts: CreateAgentOptions) {
     this.ilink = opts.ilink;
@@ -121,11 +123,15 @@ export class Agent {
     // P5：登记该会话最近 sessionKey（回复/转发用；不落库）
     if (enriched.sessionKey) this.recentSession.set(sessionKeyFor(memberId), enriched.sessionKey);
 
-    // 2. 首条 = 绑定信号（R5）：已报昵称 → 落库+广播；未报 → 引导语（仅提问人）
-    //    未绑定成员首条不转发、不过 LLM（R1 限定「已绑定家庭成员」转发）
-    const isFirst = profile === undefined;
+    // 2. 首条 = 绑定信号（R5）：该成员首次出现才回引导语/首标；
+    //    首条即报昵称 → 落库+广播；首条未报 → 引导语（仅提问人）
+    const memberKey = sessionKeyFor(memberId);
+    // 首条 = 该成员「既无画像、本会话也未引导过」（R5）；
+    // 有画像 = 已绑定老成员，直接走正常处理（不重复引导）
+    const isFirst = profile === undefined && !this.onboarded.has(memberKey);
     const nickCommand = parseNickCommand(enriched.text);
     if (isFirst) {
+      this.onboarded.add(memberKey); // 首标：无论是否报昵称只记一次
       if (nickCommand) {
         this.memory.upsertProfile({ sourceAccountId: memberId.sourceAccountId, fromUserId: memberId.fromUserId, nick: nickCommand });
         await this.broadcast(`🔔 系统：新成员加入：${nickCommand}`, "system-notice", memberId);
