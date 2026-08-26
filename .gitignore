@@ -1,0 +1,23 @@
+# 敏感物（绝不可提交）
+.ilink-accounts.json
+.ilink-cursors.json
+.ilink-session.json
+.env
+.env.*
+
+# 本地数据（记忆库等）
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Node
+node_modules/
+
+# 系统/日志
+.DS_Store
+*.log
+
+# IDE
+.idea/
+.vscode/
