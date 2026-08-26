@@ -107,3 +107,22 @@ test("client: 轮询失败静默（不抛、不发 session-expired）", async ()
   await client.pollOnceAll();
   assert.equal(events.length, 0);
 });
+
+test("client: 采纳服务端 longpolling_timeout_ms 并用于下一轮", async () => {
+  const responses = [
+    { body: { ret: 0, get_updates_buf: "c1", longpolling_timeout_ms: 50_000, msgs: [] } },
+    { body: { ret: 0, get_updates_buf: "c2", msgs: [] } },
+  ];
+  let i = 0;
+  const fetchImpl = (async (url: URL | string, init?: RequestInit) => {
+    void url; void init;
+    const r = responses[Math.min(i++, responses.length - 1)]!;
+    return new Response(JSON.stringify(r.body), { status: 200 });
+  }) as unknown as FetchLike;
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  await client.pollOnceAll();
+  assert.equal(client.getNextTimeoutMs("bot-1"), 50_000, "第一轮采纳服务端超时");
+  await client.pollOnceAll();
+  // 第二轮应沿用 50s（服务端没再给 → 保持）
+  assert.equal(client.getNextTimeoutMs("bot-1"), 50_000);
+});

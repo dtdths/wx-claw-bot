@@ -29,6 +29,13 @@ export class IlinkClient implements Ilink {
   private pollIntervalMs: number;
   /** P8：-14 后停手的账号（不无间隔重试；重登后恢复） */
   private stoppedAccounts = new Set<string>();
+  /** 每账号采纳的服务端 longpolling_timeout_ms（#5：采纳后用于下一轮） */
+  private nextTimeouts: Record<string, number> = {};
+
+  /** 供运维/测试观察：某账号当前采纳的轮询超时（ms） */
+  getNextTimeoutMs(accountId: string): number | undefined {
+    return this.nextTimeouts[accountId];
+  }
 
   constructor(opts: ClientOptions = {}, fetchImpl: FetchLike = fetch, pollIntervalMs = 500) {
     this.accountsStore = opts.accounts ?? loadAccounts();
@@ -104,15 +111,17 @@ export class IlinkClient implements Ilink {
     for (const acc of this.accountsStore) {
       if (this.stoppedAccounts.has(acc.accountId)) continue; // P8：-14 后停手等人工重登
       const cursor = this.cursors[acc.accountId] ?? "";
+      const timeoutMs = this.nextTimeouts[acc.accountId] ?? 45_000;
       const r = await pollOnce({
         baseUrl: acc.baseUrl,
         token: acc.botToken,
         cursor,
-        timeoutMs: 45_000,
+        timeoutMs,
         accountId: acc.accountId,
         boundUserId: acc.userId,
         fetchImpl: this.fetchImpl,
       });
+      if (r.nextTimeoutMs !== timeoutMs) this.nextTimeouts[acc.accountId] = r.nextTimeoutMs;
       if (r.sessionExpired) {
         // P8：停该账号请求 + 提示重登（不无间隔重试）
         this.stoppedAccounts.add(acc.accountId);
