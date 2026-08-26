@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@wx-claw-bot/contracts": "workspace:*"
+    "@wx-claw-bot/contracts": "workspace:*",
+    "sqlite-vec": "^0.1.9"
   }
 }

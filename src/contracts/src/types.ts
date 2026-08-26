@@ -83,3 +83,38 @@ export interface LoginHandle {
   accountId: string;
   done: Promise<{ ok: true; accountId: string } | { ok: false; error: IlinkErrorCode | "login-timeout" }>;
 }
+
+/**
+ * M6 权限双层 · 成员权限：谁能调用该工具（M4「默认家庭成员均可调用」）。
+ * - `'all'`（缺省）：全部成员（含未绑定用户？否——调用方须是已识别成员）均可调用。
+ * - `'family'`：仅已绑定家庭成员（member_profiles 中有画像）可调用。
+ * - `MemberId[]`：仅显式列出的成员可调用。
+ */
+export type ToolMemberScope = "all" | "family" | MemberId[];
+
+/**
+ * M6 权限双层 · 工具权限声明：
+ * - `mcpTrusted`：来源信任（mcp 来源默认谨慎——未显式 trust 的工具不注册/不可调；
+ *   builtin/skills 来源默认信任，可忽略该字段）。
+ * - `members`：成员权限（M4 原有），缺省 `'all'`。
+ */
+export interface ToolPermission {
+  mcpTrusted?: boolean;
+  members?: ToolMemberScope;
+}
+
+/**
+ * M6 统一工具契约（契约即外契约：inputSchema 与 MCP tool schema 同构，
+ * 拆 MCP server 仅需 ~20 行 adapter）。
+ * - 注册表对 LLM 只暴露一个 tools 数组（toToolsArray → MCP 同构 `{type:"function",...}`）。
+ * - 实现侧注意：builtin 按「待拆独立单元」组织，工具不碰 agent 全局状态，
+ *   所需能力（记忆/定时器/ilink/fetch）经 deps 注入（M6 纪律②）。
+ */
+export interface ToolContract<Input = unknown> {
+  name: string;
+  describe: string;
+  /** JSON Schema 同构的入参声明（MCP tools/list 的 inputSchema 语义） */
+  inputSchema: Record<string, unknown>;
+  invoke(input: Input): Promise<unknown> | unknown;
+  permission?: ToolPermission;
+}
