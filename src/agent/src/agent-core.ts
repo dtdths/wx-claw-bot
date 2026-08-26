@@ -150,7 +150,8 @@ export class Agent {
     }
 
     // 4. 受众轻规则（R6 第5步；不烧 token）+ 是否回话
-    const { recipients, shouldReply } = determineAudience(enriched.text, memberId, this.memory, this.config.privatePrefixes);
+    const decision = determineAudience(enriched.text, memberId, this.memory, this.config.privatePrefixes);
+    const { recipients, shouldReply } = decision;
 
     // 5. 公共消息 → 全量进记忆 + 转发其他成员（R1 全员互见；「X说」不过 LLM，D6）
     if (!shouldReply) {
@@ -160,7 +161,14 @@ export class Agent {
       return;
     }
 
-    // 6. 需回话才过 LLM（R3 公→公 / 私→私）：结果发给可见集合（含提问人，R2）
+    // 6. 需回话才过 LLM（R3 公→公 / 私→私）：
+    //    公开提问（公→公）先把问题转发给除提问人外的成员（B 能看见 A 问了什么），再回答
+    if (decision.publicQuestion) {
+      const others = withoutSender(recipients, memberId);
+      if (others.length > 0) {
+        await this.sendTo(others, `${RELAY_PREFIX}${nick}${RELAY_SUFFIX}${enriched.text}`, this.sessionKeyOf, "relay");
+      }
+    }
     const answer = await this.answerQuestion({ memberId, nick }, enriched.text);
     await this.sendTo(recipients, answer, this.sessionKeyOf, "answer");
   }
@@ -252,6 +260,11 @@ export function createAgent(opts: CreateAgentOptions): Agent {
 export interface AudienceDecision {
   recipients: MemberId[];
   shouldReply: boolean;
+  /**
+   * 公开提问（公→公，R3）：问题与回答都全家可见。
+   * 回答发给 recipients（全体含提问人）；问题原话须转发给除提问人外的成员（B 能看见 A 问了什么）。
+   */
+  publicQuestion?: boolean;
 }
 
 /**
@@ -280,8 +293,8 @@ export function determineAudience(
   // R6-5「疑似提问才过 LLM（公→公）」最小落地：末尾疑问语气 → 全家可见回答（含提问人）
   const all = memory.listProfiles().map((p) => ({ sourceAccountId: p.sourceAccountId, fromUserId: p.fromUserId }));
   if (looksLikeQuestion(text)) {
-    // R3 公→公：公开提问 → 回答公开广播（全家可见，含提问人——all 即含 asker，R2 可见集合含发起者）
-    return { recipients: all, shouldReply: true };
+    // R3 公→公：公开提问 → 问题+回答全家可见（recipients 含提问人；原话由调用方转发给他人）
+    return { recipients: all, shouldReply: true, publicQuestion: true };
   }
   return {
     recipients: withoutSender(all, asker),

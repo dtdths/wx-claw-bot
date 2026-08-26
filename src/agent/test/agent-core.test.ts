@@ -249,7 +249,7 @@ test("agent(评审修复): 未绑定成员首条普通消息只回引导语、�
   assert.equal(memory.getChatLogCount(), 1, "消息仍全量进记忆");
 });
 
-test("agent(评审修复): 公开疑问句 → 全家可见回答（R6-5 公→公，含提问人）", async () => {
+test("agent(评审修复): 公开疑问句 → 问题+回答全家可见（R6-5 公→公，含提问人）", async () => {
   const stub = new StubLLM(() => ({ text: "中午吃火锅吧" }));
   const { ilink } = await makeAgent({
     profiles: [
@@ -260,7 +260,28 @@ test("agent(评审修复): 公开疑问句 → 全家可见回答（R6-5 公→�
   });
   await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-1", text: "今天中午吃什么？", timestamp: T1 }) });
   assert.equal(stub.calls, 1, "疑似提问触发 LLM");
-  assert.deepEqual(ilink.sent.map((s) => s.toUserId).sort(), ["u-1", "u-2"], "公→公：回答给全家含提问人");
+  assert.ok(ilink.sent.some((s) => s.toUserId === "u-1" && s.text === "中午吃火锅吧"), "A 收回答");
+  const toB = ilink.sent.filter((s) => s.toUserId === "u-2");
+  assert.ok(toB.some((s) => s.text === "【小明】今天中午吃什么？"), "B 看到提问原话（公→公）");
+  assert.ok(toB.some((s) => s.text === "中午吃火锅吧"), "B 看到回答");
+});
+
+test("agent(诊断): 公开提问时问题原话也转发给其他成员（B 能看见 A 问了什么）", async () => {
+  const stub = new StubLLM(() => ({ text: "明天去公园吧" }));
+  const { ilink } = await makeAgent({
+    profiles: [
+      { sourceAccountId: "bot-1", fromUserId: "u-1", nick: "小明" },
+      { sourceAccountId: "bot-2", fromUserId: "u-2", nick: "小李" },
+    ],
+    llm: stub,
+  });
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-1", text: "明天有什么计划？", timestamp: T1 }) });
+  // B（u-2）应收两条：① 提问原话转发（【小明】明天有什么计划？）② 回答
+  const toB = ilink.sent.filter((s) => s.toUserId === "u-2");
+  assert.ok(toB.some((s) => s.text === "【小明】明天有什么计划？"), "B 应看到提问原话（公→公）");
+  assert.ok(toB.some((s) => s.text === "明天去公园吧"), "B 应看到回答");
+  // A（u-1）收回答
+  assert.ok(ilink.sent.some((s) => s.toUserId === "u-1" && s.text === "明天去公园吧"), "A 收回答");
 });
 
 test("agent(评审修复): invite_member 结果强制私发 asker（M4 visibleTo:['self']），不随 LLM 广播", async () => {
