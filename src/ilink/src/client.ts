@@ -84,6 +84,8 @@ export class IlinkClient implements Ilink {
   async send(accountId: string, toUserId: string, text: string, sessionKey: string): Promise<SendResult> {
     const acc = this.accountsStore.find((a) => a.accountId === accountId);
     if (!acc) return { ok: false, error: "not-logged-in" };
+    // P8：该账号 -14 失效停手中，拒绝发送（D4 错误码最小集）
+    if (this.stoppedAccounts.has(accountId)) return { ok: false, error: "session-expired" };
     // P5：sessionKey = 该会话最近 context_token（agent 只拿不透明小票，不跨账号/用户复用）
     const contextToken = sessionKey || acc.contextToken;
     const r = await sendTextMessage(

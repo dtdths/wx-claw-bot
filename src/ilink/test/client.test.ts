@@ -96,6 +96,22 @@ test("client: -14 后该账号停止轮询（P8：不无间隔重试）", async 
   assert.equal(calls, 1, "-14 后不得再轮询该账号（P8 停手）");
 });
 
+test("client: -14 停手后 send 返回 session-expired，不再发请求（D4 错误码最小集）", async () => {
+  let sendCalls = 0;
+  const fetchImpl = (async (url: URL | string) => {
+    if (String(url).includes("sendmessage")) {
+      sendCalls++;
+      return new Response(JSON.stringify({ ret: 0, message_id: "m1" }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ret: 0, errcode: -14, msgs: [] }), { status: 200 });
+  }) as unknown as FetchLike;
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  await client.pollOnceAll(); // -14 → stopped
+  const r = await client.send("bot-1", "u-2", "hi", "ct-1");
+  assert.deepEqual(r, { ok: false, error: "session-expired" });
+  assert.equal(sendCalls, 0, "停手后不应再发请求");
+});
+
 test("client: 轮询失败静默（不抛、不发 session-expired）", async () => {
   const fetchImpl = (async () => {
     throw new Error("network down");
