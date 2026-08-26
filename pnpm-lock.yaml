@@ -7,6 +7,16 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@wx-claw-bot/agent':
+        specifier: workspace:*
+        version: link:src/agent
+      '@wx-claw-bot/contracts':
+        specifier: workspace:*
+        version: link:src/contracts
+      '@wx-claw-bot/ilink':
+        specifier: workspace:*
+        version: link:src/ilink
     devDependencies:
       '@types/node':
         specifier: ^24.0.0

@@ -25,8 +25,11 @@ const ACCOUNT: StoredAccount = {
   savedAt: "2026-08-26T00:00:00.000Z",
 };
 
+/** 测试持久化 no-op（防止把 fake 账号写入真实默认路径——曾污染 src/ilink/.ilink-accounts.json） */
+const NOOP_STORAGE = { saveAccounts: () => {}, saveCursors: () => {} };
+
 test("client: accounts() 返回 AccountView", () => {
-  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} });
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {}, storage: NOOP_STORAGE });
   return client.accounts().then((views) => {
     assert.equal(views.length, 1);
     assert.equal(views[0]!.accountId, "bot-1");
@@ -38,7 +41,7 @@ test("client: accounts() 返回 AccountView", () => {
 
 test("client: send 委托 sendTextMessage（剔除发起者语义在 agent 层做）", async () => {
   const { fetchImpl } = sequenceFetch([{ body: { ret: 0 } }]);
-  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {}, storage: NOOP_STORAGE }, fetchImpl);
   const r = await client.send("bot-1", "u-2", "hi", "ct-1");
   assert.deepEqual(r, { ok: true });
 });
@@ -55,7 +58,7 @@ test("client: on('message') 收到 inbound 事件（含 sessionKey=contextToken�
       },
     },
   ]);
-  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {}, storage: NOOP_STORAGE }, fetchImpl);
   const events: IlinkEvent[] = [];
   client.on("message", (e) => events.push(e));
   await client.pollOnceAll();
@@ -72,7 +75,7 @@ test("client: on('message') 收到 inbound 事件（含 sessionKey=contextToken�
 
 test("client: -14 触发 session-expired 事件（P8 停手提示重登）", async () => {
   const { fetchImpl } = sequenceFetch([{ body: { ret: 0, errcode: -14, msgs: [] } }]);
-  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {}, storage: NOOP_STORAGE }, fetchImpl);
   const events: IlinkEvent[] = [];
   client.on("session-expired", (e) => events.push(e));
   await client.pollOnceAll();
@@ -90,7 +93,7 @@ test("client: -14 后该账号停止轮询（P8：不无间隔重试）", async 
     if (String(url).includes("sendmessage")) return new Response(JSON.stringify({ ret: 0 }), { status: 200 });
     return new Response(JSON.stringify({ ret: 0, errcode: -14, msgs: [] }), { status: 200 });
   }) as unknown as FetchLike;
-  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {}, storage: NOOP_STORAGE }, fetchImpl);
   await client.pollOnceAll();
   await client.pollOnceAll();
   assert.equal(calls, 1, "-14 后不得再轮询该账号（P8 停手）");
@@ -105,7 +108,7 @@ test("client: -14 停手后 send 返回 session-expired，不再发请求（D4 �
     }
     return new Response(JSON.stringify({ ret: 0, errcode: -14, msgs: [] }), { status: 200 });
   }) as unknown as FetchLike;
-  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {}, storage: NOOP_STORAGE }, fetchImpl);
   await client.pollOnceAll(); // -14 → stopped
   const r = await client.send("bot-1", "u-2", "hi", "ct-1");
   assert.deepEqual(r, { ok: false, error: "session-expired" });
@@ -116,7 +119,7 @@ test("client: 轮询失败静默（不抛、不发 session-expired）", async ()
   const fetchImpl = (async () => {
     throw new Error("network down");
   }) as unknown as FetchLike;
-  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {}, storage: NOOP_STORAGE }, fetchImpl);
   const events: IlinkEvent[] = [];
   client.on("message", (e) => events.push(e));
   client.on("session-expired", (e) => events.push(e));
@@ -135,7 +138,7 @@ test("client: 采纳服务端 longpolling_timeout_ms 并用于下一轮", async 
     const r = responses[Math.min(i++, responses.length - 1)]!;
     return new Response(JSON.stringify(r.body), { status: 200 });
   }) as unknown as FetchLike;
-  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {}, storage: NOOP_STORAGE }, fetchImpl);
   await client.pollOnceAll();
   assert.equal(client.getNextTimeoutMs("bot-1"), 50_000, "第一轮采纳服务端超时");
   await client.pollOnceAll();

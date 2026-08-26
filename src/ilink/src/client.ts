@@ -16,6 +16,8 @@ export interface ClientOptions {
   accounts?: StoredAccount[];
   cursors?: Record<string, string>;
   ui?: UIAdapter;
+  /** 持久化注入位（测试 no-op / 环境替换；缺省走 storage.ts 真实文件） */
+  storage?: { saveAccounts: typeof saveAccounts; saveCursors: typeof saveCursors };
 }
 
 type HandlerMap = Partial<Record<IlinkEvent["kind"], IlinkEventHandler[]>>;
@@ -31,6 +33,8 @@ export class IlinkClient implements Ilink {
   private stoppedAccounts = new Set<string>();
   /** 每账号采纳的服务端 longpolling_timeout_ms（#5：采纳后用于下一轮） */
   private nextTimeouts: Record<string, number> = {};
+  /** 持久化（可注入）：测试 no-op / 环境替换 */
+  private persist: { saveAccounts: typeof saveAccounts; saveCursors: typeof saveCursors };
 
   /** 供运维/测试观察：某账号当前采纳的轮询超时（ms） */
   getNextTimeoutMs(accountId: string): number | undefined {
@@ -43,6 +47,7 @@ export class IlinkClient implements Ilink {
     this.ui = opts.ui ?? createCliUI();
     this.fetchImpl = fetchImpl;
     this.pollIntervalMs = pollIntervalMs;
+    this.persist = opts.storage ?? { saveAccounts, saveCursors };
   }
 
   // ---- D11 接口 ----
@@ -64,7 +69,7 @@ export class IlinkClient implements Ilink {
         else this.accountsStore.push(acc);
         // 重登成功 → 恢复该账号轮询（清除 P8 停手标记）
         this.stoppedAccounts.delete(acc.accountId);
-        saveAccounts(this.accountsStore);
+        this.persist.saveAccounts(this.accountsStore);
         this.emit("notice", { kind: "notice", accountId: acc.accountId, text: `账号 ${nick} 绑定成功` });
         return { ok: true as const, accountId: acc.accountId };
       })
@@ -78,7 +83,7 @@ export class IlinkClient implements Ilink {
   async logout(accountId: string): Promise<void> {
     this.accountsStore = this.accountsStore.filter((a) => a.accountId !== accountId);
     this.stoppedAccounts.delete(accountId);
-    saveAccounts(this.accountsStore);
+    this.persist.saveAccounts(this.accountsStore);
   }
 
   async send(accountId: string, toUserId: string, text: string, sessionKey: string): Promise<SendResult> {
@@ -136,7 +141,7 @@ export class IlinkClient implements Ilink {
         // P5：更新按「账号+用户」的最近 context_token 并持久化
         if (m.contextToken && m.contextToken !== acc.contextToken) {
           acc.contextToken = m.contextToken;
-          saveAccounts(this.accountsStore);
+          this.persist.saveAccounts(this.accountsStore);
         }
         const event: MessageEventContract = {
           sourceAccountId: acc.accountId,
@@ -154,7 +159,7 @@ export class IlinkClient implements Ilink {
     }
     if (Object.keys(changedCursors).length > 0) {
       this.cursors = { ...this.cursors, ...changedCursors };
-      saveCursors(this.cursors);
+      this.persist.saveCursors(this.cursors);
     }
   }
 

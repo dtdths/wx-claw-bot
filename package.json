@@ -7,10 +7,23 @@
     "node": ">=24"
   },
   "packageManager": "pnpm@11.7.0",
+  "bin": {
+    "wx-claw-bot": "bin/wx-claw-bot.ts"
+  },
   "scripts": {
     "test": "pnpm -r test",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "check": "pnpm typecheck && pnpm test"
+    "check": "pnpm typecheck && pnpm test",
+    "start": "node --env-file=.env bin/wx-claw-bot.ts run",
+    "account:add": "node --env-file=.env bin/wx-claw-bot.ts add",
+    "account:list": "node --env-file=.env bin/wx-claw-bot.ts list",
+    "account:remove": "node --env-file=.env bin/wx-claw-bot.ts remove",
+    "account:relogin": "node --env-file=.env bin/wx-claw-bot.ts add --relogin"
+  },
+  "dependencies": {
+    "@wx-claw-bot/agent": "workspace:*",
+    "@wx-claw-bot/contracts": "workspace:*",
+    "@wx-claw-bot/ilink": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
