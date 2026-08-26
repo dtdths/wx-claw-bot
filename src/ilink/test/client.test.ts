@@ -83,6 +83,19 @@ test("client: -14 触发 session-expired 事件（P8 停手提示重登）", asy
   }
 });
 
+test("client: -14 后该账号停止轮询（P8：不无间隔重试）", async () => {
+  let calls = 0;
+  const fetchImpl = (async (url: URL | string) => {
+    calls++;
+    if (String(url).includes("sendmessage")) return new Response(JSON.stringify({ ret: 0 }), { status: 200 });
+    return new Response(JSON.stringify({ ret: 0, errcode: -14, msgs: [] }), { status: 200 });
+  }) as unknown as FetchLike;
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  await client.pollOnceAll();
+  await client.pollOnceAll();
+  assert.equal(calls, 1, "-14 后不得再轮询该账号（P8 停手）");
+});
+
 test("client: 轮询失败静默（不抛、不发 session-expired）", async () => {
   const fetchImpl = (async () => {
     throw new Error("network down");

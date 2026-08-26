@@ -27,6 +27,8 @@ export class IlinkClient implements Ilink {
   private fetchImpl: FetchLike;
   private handlers: HandlerMap = {};
   private pollIntervalMs: number;
+  /** P8：-14 后停手的账号（不无间隔重试；重登后恢复） */
+  private stoppedAccounts = new Set<string>();
 
   constructor(opts: ClientOptions = {}, fetchImpl: FetchLike = fetch, pollIntervalMs = 500) {
     this.accountsStore = opts.accounts ?? loadAccounts();
@@ -53,6 +55,8 @@ export class IlinkClient implements Ilink {
         const idx = this.accountsStore.findIndex((a) => a.accountId === acc.accountId);
         if (idx >= 0) this.accountsStore[idx] = acc;
         else this.accountsStore.push(acc);
+        // 重登成功 → 恢复该账号轮询（清除 P8 停手标记）
+        this.stoppedAccounts.delete(acc.accountId);
         saveAccounts(this.accountsStore);
         this.emit("notice", { kind: "notice", accountId: acc.accountId, text: `账号 ${nick} 绑定成功` });
         return { ok: true as const, accountId: acc.accountId };
@@ -66,6 +70,7 @@ export class IlinkClient implements Ilink {
 
   async logout(accountId: string): Promise<void> {
     this.accountsStore = this.accountsStore.filter((a) => a.accountId !== accountId);
+    this.stoppedAccounts.delete(accountId);
     saveAccounts(this.accountsStore);
   }
 
@@ -97,6 +102,7 @@ export class IlinkClient implements Ilink {
   async pollOnceAll(): Promise<void> {
     const changedCursors: Record<string, string> = {};
     for (const acc of this.accountsStore) {
+      if (this.stoppedAccounts.has(acc.accountId)) continue; // P8：-14 后停手等人工重登
       const cursor = this.cursors[acc.accountId] ?? "";
       const r = await pollOnce({
         baseUrl: acc.baseUrl,
@@ -109,6 +115,7 @@ export class IlinkClient implements Ilink {
       });
       if (r.sessionExpired) {
         // P8：停该账号请求 + 提示重登（不无间隔重试）
+        this.stoppedAccounts.add(acc.accountId);
         this.emit("session-expired", { kind: "session-expired", accountId: acc.accountId });
         continue;
       }
