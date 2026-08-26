@@ -1,0 +1,14 @@
+{
+  "name": "@wx-claw-bot/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "共享类型契约：MessageEvent、visibleTo、工具契约、MemberId——类型唯一事实源",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

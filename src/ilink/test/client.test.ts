@@ -1,0 +1,96 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { IlinkEvent } from "@wx-claw-bot/contracts";
+import type { FetchLike } from "../src/protocol.ts";
+import { IlinkClient } from "../src/client.ts";
+import type { StoredAccount } from "../src/storage.ts";
+
+function sequenceFetch(responses: { body: unknown }[]) {
+  let i = 0;
+  const fetchImpl = (async (url: URL | string) => {
+    const r = responses[Math.min(i++, responses.length - 1)]!;
+    const u = String(url);
+    if (u.includes("sendmessage")) return new Response(JSON.stringify({ ret: 0, message_id: "m1" }), { status: 200 });
+    return new Response(typeof r.body === "string" ? r.body : JSON.stringify(r.body), { status: 200 });
+  }) as unknown as FetchLike;
+  return { fetchImpl };
+}
+
+const ACCOUNT: StoredAccount = {
+  nick: "小明",
+  botToken: "tok-1",
+  accountId: "bot-1",
+  baseUrl: "https://ilinkai.weixin.qq.com",
+  userId: "u-1",
+  savedAt: "2026-08-26T00:00:00.000Z",
+};
+
+test("client: accounts() 返回 AccountView", () => {
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} });
+  return client.accounts().then((views) => {
+    assert.equal(views.length, 1);
+    assert.equal(views[0]!.accountId, "bot-1");
+    assert.equal(views[0]!.nick, "小明");
+    assert.equal(views[0]!.boundUser, "u-1");
+    assert.equal(views[0]!.online, false);
+  });
+});
+
+test("client: send 委托 sendTextMessage（剔除发起者语义在 agent 层做）", async () => {
+  const { fetchImpl } = sequenceFetch([{ body: { ret: 0 } }]);
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  const r = await client.send("bot-1", "u-2", "hi", "ct-1");
+  assert.deepEqual(r, { ok: true });
+});
+
+test("client: on('message') 收到 inbound 事件（含 sessionKey=contextToken）", async () => {
+  const { fetchImpl } = sequenceFetch([
+    {
+      body: {
+        ret: 0,
+        get_updates_buf: "cursor-1",
+        msgs: [
+          { message_type: 1, from_user_id: "u-1", context_token: "ct-9", item_list: [{ type: 1, text_item: { text: "hello" } }] },
+        ],
+      },
+    },
+  ]);
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  const events: IlinkEvent[] = [];
+  client.on("message", (e) => events.push(e));
+  await client.pollOnceAll();
+  assert.equal(events.length, 1);
+  const ev = events[0]!;
+  assert.equal(ev.kind, "message");
+  if (ev.kind === "message") {
+    assert.equal(ev.event.text, "hello");
+    assert.equal(ev.event.sourceAccountId, "bot-1");
+    assert.equal(ev.event.fromUserId, "u-1");
+    assert.equal(ev.event.sessionKey, "ct-9", "sessionKey = contextToken（D3 不透明小票）");
+  }
+});
+
+test("client: -14 触发 session-expired 事件（P8 停手提示重登）", async () => {
+  const { fetchImpl } = sequenceFetch([{ body: { ret: 0, errcode: -14, msgs: [] } }]);
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  const events: IlinkEvent[] = [];
+  client.on("session-expired", (e) => events.push(e));
+  await client.pollOnceAll();
+  assert.equal(events.length, 1);
+  assert.equal(events[0]!.kind, "session-expired");
+  if (events[0]!.kind === "session-expired") {
+    assert.equal(events[0]!.accountId, "bot-1");
+  }
+});
+
+test("client: 轮询失败静默（不抛、不发 session-expired）", async () => {
+  const fetchImpl = (async () => {
+    throw new Error("network down");
+  }) as unknown as FetchLike;
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {} }, fetchImpl);
+  const events: IlinkEvent[] = [];
+  client.on("message", (e) => events.push(e));
+  client.on("session-expired", (e) => events.push(e));
+  await client.pollOnceAll();
+  assert.equal(events.length, 0);
+});
