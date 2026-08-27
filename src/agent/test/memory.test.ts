@@ -143,3 +143,15 @@ test("记忆层(诊断): searchPrecise 也能召回 reminders（追问「你提�
   assert.match(remindHits[0]!.text, /吃午饭/);
   assert.match(remindHits[0]!.text, /未触发/);
 });
+
+test("记忆层(诊断): creatorMember 不得用 NUL 分隔符（node:sqlite 截断）——JSON 编码往返无损", () => {
+  const m = new MemoryLayer();
+  // 旧方式（NUL 分隔）会被截断：{'bot-1\u0000u-1'} → 'bot-1'
+  m.createReminder({ at: "2026-08-26T12:00:00.000Z", text: "t", visibleTo: JSON.stringify("self"), creatorMember: "bot-1\u0000u-1" });
+  const bad = m.listReminders()[0]!;
+  assert.notEqual(bad.creatorMember, "bot-1", "NUL 截断 bug 重现：不应丢失 userId 部分");
+  // 新方式（JSON 数组）往返无损
+  m.createReminder({ at: "2026-08-26T13:00:00.000Z", text: "t2", visibleTo: JSON.stringify("self"), creatorMember: JSON.stringify(["bot-1", "u-1"]) });
+  const good = m.listReminders().find((r) => r.text === "t2")!;
+  assert.equal(good.creatorMember, JSON.stringify(["bot-1", "u-1"]), "JSON 编码可完整存回");
+});

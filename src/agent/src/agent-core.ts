@@ -245,12 +245,18 @@ export class Agent {
       const who = r.fromNick || r.sourceAccountId;
       return `[${r.timestamp}] ${who}: ${r.text}`;
     });
+    // 时间锚点（诊断 #2）：LLM 必须知道"现在几点"，才能把「五分钟后」「下午3点」
+    // 这类相对/口语时间换算成 remind 工具的绝对 ISO at（否则只能编，导致到点不触发）
+    const timeAnchor = currentTimeAnchor();
     const messages: ChatMessage[] = [
       {
         role: "system",
         content:
           `你是「家庭中继 Agent」：把家里每个人的私聊消息汇聚成共享记忆，按需回答问题、调用工具。` +
           `当前提问成员昵称：${asker.nick}。` +
+          `${timeAnchor}\n` +
+          `【工具纪律】设定/查询提醒等动作必须实际调用对应工具（remind/recall 等），一切以工具返回结果为准；` +
+          `工具未调用或返回失败时，不得自称"已设定/已补上"。` +
           (recent.length > 0
             ? `以下是最近的聊天记忆（成员昵称可能未报、用账号标识）：\n${recent.slice(-this.contextSize).join("\n")}\n`
             : "") +
@@ -275,9 +281,10 @@ export class Agent {
             memberId: asker.memberId,
             familyIds: this.familyIds(),
           });
-          // M6 ②：remind 工具本身无状态，创建者由编排层补记（到点触发需要知道发给谁）
+          // M6 ②：remind 工具本身无状态，创建者由编排层补记（到点触发需要知道发给谁；
+          // 落库用 encodeMemberRef——NUL 分隔键会被 node:sqlite 截断，诊断 #2）
           if (tc.name === "remind" && isRemindResult(result)) {
-            this.memory.setReminderCreator(result.reminderId, sessionKeyFor(asker.memberId));
+            this.memory.setReminderCreator(result.reminderId, encodeMemberRef(asker.memberId));
           }
           // M4：invite_member 结果必须私发 asker（visibleTo:['self']）——二维码属敏感物，
           // 不随 LLM 回复流进广播；私发后给 LLM 的是「已私发」摘要
@@ -343,8 +350,8 @@ export function determineAudience(
   // 默认全员：转发给除发言者外的所有已绑定成员（R1）
   // R6-5「疑似提问才过 LLM（公→公）」最小落地：末尾疑问语气 → 全家可见回答（含提问人）
   const all = memory.listProfiles().map((p) => ({ sourceAccountId: p.sourceAccountId, fromUserId: p.fromUserId }));
-  if (looksLikeQuestion(text)) {
-    // R3 公→公：公开提问 → 问题+回答全家可见（recipients 含提问人；原话由调用方转发给他人）
+  if (looksLikeQuestion(text) || looksLikeAction(text)) {
+    // R3 公→公：公开提问/动作请求 → 问题+回答全家可见（recipients 含提问人）
     return { recipients: all, shouldReply: true, publicQuestion: true };
   }
   return {
@@ -358,6 +365,17 @@ export function looksLikeQuestion(text: string): boolean {
   const t = text.trim();
   if (t.endsWith("？") || t.endsWith("?")) return true;
   return /(什么|怎么|为什么|多少|如何|几|能否|能不能|帮|吗|呢|哪|谁)$/.test(t);
+}
+
+/**
+ * 动作意图启发（诊断 #2）：提醒/设定类明确动作请求（常无问句语气）也须过 LLM——
+ * 「五分钟后提醒我睡觉」「帮我设个提醒」要能触发 remind 工具，而不是被当普通消息转发。
+ * 保守白名单：以「提醒」开头的动作 + 「帮/麻烦 X 提醒/设提醒」。
+ */
+export function looksLikeAction(text: string): boolean {
+  const t = text.trim();
+  if (/^(提醒|帮我提醒|请提醒|设个提醒|帮我设)/.test(t)) return true;
+  return /提醒.*(?:一下|一下|我|明天|今天|五分钟后|几点|八点|12点)/.test(t);
 }
 
 /** 显式点名「私发给 小明、小李」→ 按昵称解析成 MemberId；语法命中但无人解析返回 []（fail-safe 仅提问人） */
@@ -390,8 +408,27 @@ export function sessionKeyFor(member: MemberId): string {
   return `${member.sourceAccountId}\u0000${member.fromUserId}`;
 }
 
-/** memberKey（sessionKeyFor 产物）→ MemberId；非法键返回 null */
+/**
+ * memberKey（用于内存 Map 键——NUL 分隔无妨，不落库）。
+ * ⚠️ 落库用 encodeMemberRef（JSON）；NUL 会被 node:sqlite 截断（诊断 #2 实锤）。
+ */
+export function encodeMemberRef(member: MemberId): string {
+  return JSON.stringify([member.sourceAccountId, member.fromUserId]);
+}
+
+/** 解析 memberRef（JSON 或旧的 NUL 分隔键）；非法返回 null */
 export function parseMemberKey(key: string): MemberId | null {
+  if (!key) return null;
+  // 新格式：JSON [sourceAccountId, fromUserId]
+  try {
+    const arr = JSON.parse(key) as unknown;
+    if (Array.isArray(arr) && arr.length === 2 && typeof arr[0] === "string" && typeof arr[1] === "string") {
+      return { sourceAccountId: arr[0], fromUserId: arr[1] };
+    }
+  } catch {
+    // 落到旧格式解析
+  }
+  // 旧格式：NUL 分隔（兼容存量数据）
   const idx = key.indexOf("\u0000");
   if (idx <= 0 || idx === key.length - 1) return null;
   return { sourceAccountId: key.slice(0, idx), fromUserId: key.slice(idx + 1) };
@@ -400,6 +437,22 @@ export function parseMemberKey(key: string): MemberId | null {
 /** invite_member 工具结果形状判定（M4：{qrUrl, hint}） */
 function isInviteResult(v: unknown): v is { qrUrl: string; hint?: string } {
   return typeof v === "object" && v !== null && "qrUrl" in v && typeof (v as { qrUrl: unknown }).qrUrl === "string";
+}
+
+/** 当前时间锚点（诊断 #2）：用户时区（REMINDER_TZ 缺省 Asia/Shanghai）本地时间 + UTC ISO。
+ *  LLM 据此换算「五分钟后」「下午 3 点」为绝对时刻，而不是靠编。 */
+export function currentTimeAnchor(now: Date = new Date(), tz: string = process.env.REMINDER_TZ ?? "Asia/Shanghai"): string {
+  const local = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(now);
+  return `现在是用户本地时间（${tz}）：${local}；UTC：${now.toISOString()}。请据此把口语/相对时间换算成绝对 ISO 8601 时刻（如 at="2026-08-26T12:38:00" 表示用户本地时刻）。`;
 }
 
 /** remind 工具结果形状判定（M4：{ok, reminderId}） */

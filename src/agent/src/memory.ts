@@ -339,14 +339,16 @@ export class MemoryLayer {
   createReminder(input: { at: string; text: string; visibleTo: string; creatorMember?: string }): ReminderRecord {
     const info = this.db
       .prepare("INSERT INTO reminders (at, text, visibleTo, creatorMember) VALUES (?, ?, ?, ?)")
-      .run(input.at, input.text, input.visibleTo, input.creatorMember ?? "");
+      .run(input.at, input.text, input.visibleTo, normalizeMemberRef(input.creatorMember));
     const row = this.db.prepare("SELECT * FROM reminders WHERE id = ?").get(info.lastInsertRowid) as unknown as ReminderRecord;
     return row;
   }
 
   /** 补记创建者（agent 编排层在工具调用后补 creatorMember；remind 工具本身无状态，M6 ②） */
   setReminderCreator(id: number, creatorMember: string): void {
-    this.db.prepare("UPDATE reminders SET creatorMember = ? WHERE id = ?").run(creatorMember, id);
+    this.db
+      .prepare("UPDATE reminders SET creatorMember = ? WHERE id = ?")
+      .run(normalizeMemberRef(creatorMember), id);
   }
 
   /** 全部提醒（recall 检索用，含未触发/已触发） */
@@ -379,4 +381,18 @@ export class MemoryLayer {
 
 function escapeLike(input: string): string {
   return input.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+}
+
+/**
+ * 创建者引用规范化：统一存 JSON 数组 `["<accountId>","<userId>"]`。
+ * ⚠️ NUL 分隔键（'a\u0000b'）在 node:sqlite 绑定中被截断为 'a'（诊断 #2 实锤），
+ * 此处兜底把 NUL 键转成 JSON，防止存量/误传数据丢 userId。
+ */
+function normalizeMemberRef(raw?: string): string {
+  if (!raw) return "";
+  if (!raw.includes("\u0000")) return raw; // 已是 JSON 或空
+  const idx = raw.indexOf("\u0000");
+  const acct = raw.slice(0, idx);
+  const user = raw.slice(idx + 1);
+  return JSON.stringify([acct, user]);
 }

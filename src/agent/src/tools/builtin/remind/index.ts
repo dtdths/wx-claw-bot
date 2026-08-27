@@ -69,11 +69,60 @@ export async function fireDueReminders(
   return { fired: due };
 }
 
-function parseAt(raw: unknown): Date {
+/**
+ * 解析提醒时刻——用户时区与服务器时区分离（诊断 #1：差 8 小时）。
+ * - 无时区后缀（'2026-08-26T12:00:00'）→ 视为**用户本地时区**，
+ *   按 REMINDER_TZ（'Asia/Shanghai' 等）来解析，绝不按服务器时区（可能是 UTC）。 
+ * - 带 Z / ±HH:MM → 按原时区（绝对时刻）解析。
+ * 输出统一转 UTC ISO 存储，触发比较全在 UTC 上进行（避免二次偏移）。
+ */
+/** 时区配置（无时区输入按此解析；用户本地时区默认 Asia/Shanghai——与服务器时区解耦） */
+export const REMINDER_TZ = process.env.REMINDER_TZ ?? "Asia/Shanghai";
+
+/** 解析提醒时刻（导出供测试/单测时区语义） */
+export function parseAt(raw: unknown): Date {
   if (typeof raw !== "string") throw new Error("remind: at 必须是 ISO 8601 时刻字符串");
-  const d = new Date(raw);
+  const trimmed = raw.trim();
+  // 带时区标识（Z 或 ±HH:MM 后缀）→ 绝对时刻，直接按 ISO 解析
+  if (/[zZ]$/.test(trimmed) || /[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+    const d = new Date(trimmed);
+    if (Number.isNaN(d.getTime())) throw new Error(`remind: 无法解析时间 ${raw}`);
+    return d;
+  }
+  // 无时区后缀（LLM 常见输出）→ 用户本地时区（REMINDER_TZ），绝不用服务器时区
+  const d = parseAsZone(trimmed, REMINDER_TZ);
   if (Number.isNaN(d.getTime())) throw new Error(`remind: 无法解析时间 ${raw}`);
   return d;
+}
+
+/** 把无时区时间按指定 IANA 时区解析成绝对时刻（Date） */
+function parseAsZone(localTime: string, tz: string): Date {
+  // 不以 Z 结尾的无时区 ISO → 手动附上时区偏移再解析（避免 Date 用服务器本地时区）
+  const offset = tzOffsetMinutes(tz, localTime);
+  if (offset === null) return new Date(localTime); // 时区未知：退回系统解析（尽力）
+  const sign = offset >= 0 ? "+" : "-";
+  const abs = Math.abs(offset);
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+  const mm = String(abs % 60).padStart(2, "0");
+  return new Date(`${localTime}${sign}${hh}:${mm}`);
+}
+
+/** IANA 时区当月偏移分钟数（用 Intl 计算该时区在给定时刻的真实 UTC 偏移） */
+function tzOffsetMinutes(tz: string, dateStr: string): number | null {
+  try {
+    const d = new Date(dateStr.includes("T") ? dateStr : `${dateStr}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return null; // 非法日期 → 退回系统解析
+    const fmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "longOffset" });
+    const parts = fmt.formatToParts(d);
+    const name = parts.find((p) => p.type === "timeZoneName")?.value ?? "";
+    // 形如 "GMT+08:00" / "GMT-05:30" / "GMT"（0 偏移）
+    const m = name.match(/GMT([+-])(\d{2}):(\d{2})/);
+    if (!m) return name === "GMT" ? 0 : null;
+    const sign = m[1] === "-" ? -1 : 1;
+    return sign * (Number(m[2]) * 60 + Number(m[3]));
+  } catch {
+    return null;
+  }
 }
 
 function validateAudience(raw: unknown): Audience {
