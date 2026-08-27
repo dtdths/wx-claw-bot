@@ -221,7 +221,7 @@ export class Agent {
     for (const r of recipients) {
       const sk = typeof sessionKeyFor === "function" ? sessionKeyFor(r) : sessionKeyFor;
       const result = await this.ilink.send(r.sourceAccountId, r.fromUserId, text, sk);
-      if (!result.ok) this.logger.warn(`[agent] send ${type} 失败 ${r.sourceAccountId}/${r.fromUserId}: ${result.error}`);
+      if (!result.ok) this.logger.warn(`[agent] send ${type} 失败 ${r.sourceAccountId}/${r.fromUserId}: ${result.error}${result.detail ? `（${result.detail}）` : ""}`);
     }
   }
 

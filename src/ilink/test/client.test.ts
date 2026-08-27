@@ -145,3 +145,16 @@ test("client: 采纳服务端 longpolling_timeout_ms 并用于下一轮", async 
   // 第二轮应沿用 50s（服务端没再给 → 保持）
   assert.equal(client.getNextTimeoutMs("bot-1"), 50_000);
 });
+test("client(诊断): send 失败时返回服务端 errmsg/ret 细节（可诊断 send-failed 根因）", async () => {
+  const fetchImpl = (async (url: URL | string) => {
+    void url;
+    return new Response(JSON.stringify({ ret: 400, errmsg: "no context token for recipient" }), { status: 200 });
+  }) as unknown as FetchLike;
+  const client = new IlinkClient({ accounts: [ACCOUNT], cursors: {}, storage: NOOP_STORAGE }, fetchImpl);
+  const r = await client.send("bot-1", "u-2", "hi", "ct-1");
+  assert.equal(r.ok, false);
+  if (!r.ok) {
+    assert.equal(r.error, "send-failed");
+    assert.match(r.detail ?? "", /no context token/, "detail 应携带服务端 errmsg（诊断 send-failed 根因）");
+  }
+});

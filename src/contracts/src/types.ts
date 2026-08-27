@@ -51,7 +51,9 @@ export type IlinkErrorCode =
   | "rate-limited";
 
 /** D11 outbound send() 返回值：成败体现在返回值/异常（P1/P2 语义收进 ilink） */
-export type SendResult = { ok: true } | { ok: false; error: IlinkErrorCode };
+export type SendResult =
+  | { ok: true }
+  | { ok: false; error: IlinkErrorCode; /** 诊断细节（服务端 ret/errmsg 等；仅增强诊断，不改错误码语义） */ detail?: string };
 
 /** D2 inbound 事件订阅 */
 export type IlinkEvent =

@@ -104,7 +104,13 @@ export class IlinkClient implements Ilink {
       this.fetchImpl,
     );
     if (r.ok) return { ok: true };
-    return { ok: false, error: "send-failed" };
+    // 诊断增强：携带服务端 errmsg/ret（不改 D4 错误码语义；send-failed 具体原因由此可见）
+    const resp = r.resp as { ret?: unknown; errmsg?: unknown } | null | undefined;
+    const detail = [
+      ...(resp?.ret !== undefined ? [`ret=${String(resp.ret)}`] : []),
+      ...(typeof resp?.errmsg === "string" && resp.errmsg ? [resp.errmsg] : []),
+    ].join("; ");
+    return { ok: false, error: "send-failed", ...(detail ? { detail } : {}) };
   }
 
   on(event: IlinkEvent["kind"], handler: IlinkEventHandler): void {
