@@ -108,17 +108,21 @@ export class Agent {
     }
   }
 
-  /** reminders.visibleTo（'self' 或 MemberId[] JSON）→ MemberId[]；'self' 按 creatorMember 展开 */
+  /** reminders.visibleTo（'self' / 'family' / MemberId[] JSON）→ MemberId[]；'self' 按 creatorMember 展开 */
   private resolveReminderAudience(rec: ReminderRecord): MemberId[] {
-    let parsed: Audience;
+    let parsed: Audience | "family";
     try {
-      parsed = JSON.parse(rec.visibleTo) as Audience;
+      parsed = JSON.parse(rec.visibleTo) as Audience | "family";
     } catch {
       parsed = "self"; // 非法 JSON：fail-safe 仅创建者
     }
     if (parsed === "self") {
       const creator = parseMemberKey(rec.creatorMember);
       return creator ? [creator] : [];
+    }
+    if (parsed === "family") {
+      // 存量兜底：契约升级前的 'family' 字面量 → 展开当前全家
+      return this.familyIds();
     }
     // MemberId[] 显式受众（R2：可见集合）
     return parsed.filter((m) => typeof m.sourceAccountId === "string" && typeof m.fromUserId === "string");

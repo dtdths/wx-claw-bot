@@ -29,9 +29,13 @@ export function createTool(deps: ToolDeps): ToolContract {
     inputSchema: {
       type: "object",
       properties: {
-        at: { type: "string", description: "ISO 8601 触发时刻" },
+        at: { type: "string", description: "触发时刻（ISO 8601，用户本地时区语义，如 2026-08-26T12:38:00）" },
         text: { type: "string", description: "提醒内容" },
-        visibleTo: { type: ["string", "array"], description: "R2 受众：'self' 或 MemberId 数组，缺省 'self'" },
+        visibleTo: {
+          type: ["string", "array"],
+          description:
+            "R2 受众：'self'（仅创建者，缺省）| 'family'（全家成员）| 昵称数组如 ['小李','妈妈']；不需要也不要有协议 ID——agent 会用成员画像自动展开",
+        },
       },
       required: ["at", "text"],
     },
@@ -45,7 +49,7 @@ export async function scheduleRemind(deps: ToolDeps, input: RemindInput): Promis
   const text = String(input.text ?? "").trim();
   if (!text) throw new Error("remind: text 不能为空");
   if (!deps.memory) throw new Error("remind: 未注入 memory（工具依赖经 deps 注入，M6 ②）");
-  const visibleTo = validateAudience(input.visibleTo);
+  const visibleTo = validateAudience(input.visibleTo, deps);
   const rec = deps.memory.createReminder({
     at: at.toISOString(),
     text,
@@ -125,9 +129,27 @@ function tzOffsetMinutes(tz: string, dateStr: string): number | null {
   }
 }
 
-function validateAudience(raw: unknown): Audience {
-  if (raw === undefined) return "self"; // R2 fail-safe
+/**
+ * 受众解析（诊断 #3 修复）：LLM 只给口语受众，agent 层用画像展开——LLM 没有也不该有协议 ID。
+ * - undefined → 'self'（R2 fail-safe，创建者本人）
+ * - 'self' / MemberId[] → 原样（协议级受众，兼容直接传入）
+ * - 'family' → 全部已绑定成员（「提醒全家」）
+ * - 昵称数组（['小李','妈妈']）→ 逐个查画像展开成 MemberId（未知名跳过；LLM 无需知道数字 ID）
+ */
+function validateAudience(raw: unknown, deps: ToolDeps): Audience {
+  if (raw === undefined) return "self";
   if (raw === "self") return "self";
   if (Array.isArray(raw) && raw.every((m) => typeof m === "object" && m !== null)) return raw as MemberId[];
-  throw new Error("remind: visibleTo 必须是 'self' 或 MemberId 数组（R2）");
+  if (raw === "family") {
+    return deps.memory!.listProfiles().map((p) => ({ sourceAccountId: p.sourceAccountId, fromUserId: p.fromUserId }));
+  }
+  if (Array.isArray(raw) && raw.every((m) => typeof m === "string")) {
+    const nicks = raw as string[];
+    const profiles = deps.memory!.listProfiles();
+    return nicks
+      .map((n) => profiles.find((p) => p.nick === n))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p))
+      .map((p) => ({ sourceAccountId: p.sourceAccountId, fromUserId: p.fromUserId }));
+  }
+  throw new Error("remind: visibleTo 必须是 'self' / 'family' / MemberId[] / 昵称数组（R2）");
 }
