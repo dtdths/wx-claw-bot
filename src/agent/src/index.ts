@@ -7,6 +7,7 @@ export {
   Agent,
   createAgent,
   DEFAULT_ONBOARDING_TEXT,
+  DEFAULT_CONTEXT_SIZE,
   DEFAULT_PRIVATE_PREFIXES,
   determineAudience,
   parseNamedAudience,

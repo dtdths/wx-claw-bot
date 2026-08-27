@@ -21,10 +21,13 @@ export interface AgentConfig {
   onboardingText?: string;
   /** 是否装载 MCP（启动扫描，无热加载 M6）；缺省 true（无配置文件时为空操作） */
   loadMcp?: boolean;
+  /** 回话时注入的最近记忆条数（方案 A；缺省 20——连续追问的上下文窗口） */
+  contextSize?: number;
 }
 
 export const DEFAULT_PRIVATE_PREFIXES = ["问Agent", "悄悄Agent", "@Agent"] as const;
 export const DEFAULT_ONBOARDING_TEXT = "欢迎加入家庭中继！先告诉我你想设置的群昵称吧，这样我才能认识你哟～";
+export const DEFAULT_CONTEXT_SIZE = 20;
 
 export interface CreateAgentOptions {
   ilink: Ilink;
@@ -52,6 +55,8 @@ export class Agent {
   private readonly recentSession = new Map<string, string>();
   /** R5：已发过首绑引导的成员（按 memberId 键；进程内存，重启后首条会再引导一次——可后续持久化） */
   private readonly onboarded = new Set<string>();
+  /** 回话时注入的最近记忆条数（方案 A；缺省 20） */
+  private readonly contextSize: number;
 
   constructor(opts: CreateAgentOptions) {
     this.ilink = opts.ilink;
@@ -63,6 +68,7 @@ export class Agent {
       onboardingText: opts.config?.onboardingText ?? DEFAULT_ONBOARDING_TEXT,
       loadMcp: opts.config?.loadMcp ?? true,
     };
+    this.contextSize = opts.config?.contextSize ?? DEFAULT_CONTEXT_SIZE;
     this.logger = opts.logger ?? console;
     this.toolDeps = { memory: this.memory, ...(opts.toolDeps ?? {}) };
   }
@@ -233,12 +239,22 @@ export class Agent {
   /** 过 LLM：工具调用循环（M6 内部接线：进程内函数调用 + provider function calling） */
   private async answerQuestion(asker: { memberId: MemberId; nick: string }, text: string): Promise<string> {
     const tools = this.registry.toToolsArray();
+    // R6 第4步延伸：回话时注入最近家庭记忆（方案 A）——LLM 才有连续上下文，
+    // 「刚才说的提醒/火锅/谁谁」这类同会话追问能"记得"
+    const recent = this.memory.recallRecent(this.contextSize).map((r) => {
+      const who = r.fromNick || r.sourceAccountId;
+      return `[${r.timestamp}] ${who}: ${r.text}`;
+    });
     const messages: ChatMessage[] = [
       {
         role: "system",
         content:
           `你是「家庭中继 Agent」：把家里每个人的私聊消息汇聚成共享记忆，按需回答问题、调用工具。` +
-          `当前提问成员昵称：${asker.nick}。记忆/画像/工具已注入，直接使用。`,
+          `当前提问成员昵称：${asker.nick}。` +
+          (recent.length > 0
+            ? `以下是最近的聊天记忆（成员昵称可能未报、用账号标识）：\n${recent.slice(-this.contextSize).join("\n")}\n`
+            : "") +
+          `记忆/画像/工具已注入，直接使用。`,
       },
       { role: "user", content: text },
     ];

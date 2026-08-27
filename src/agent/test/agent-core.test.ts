@@ -145,6 +145,25 @@ test("agent: 首条消息回引导语（R5 绑定信号，非 LLM）", async () 
   assert.equal(ilink.sent[0]!.text, DEFAULT_ONBOARDING_TEXT);
 });
 
+test('agent(诊断): 回话时 LLM 上下文注入最近记忆（方案 A——连续追问能"记得"之前聊过什么）', async () => {
+  let seenSystem = "";
+  const stub = new StubLLM((msgs) => {
+    seenSystem = msgs.find((m) => m.role === "system")?.content ?? "";
+    return { text: "好的，12点提醒你吃午饭" };
+  });
+  const { ilink, memory } = await makeAgent({
+    profiles: [{ sourceAccountId: "bot-1", fromUserId: "u-1", nick: "小明" }],
+    llm: stub,
+  });
+  // 之前说过的话（全量进 chat_log）
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-1", text: "明天中午12点提醒我吃午饭", sessionKey: "ct-1", timestamp: T1 }) });
+  assert.equal(memory.getChatLogCount(), 1, "上一条已进记忆");
+  // 现在追问（应过 LLM）
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-1", text: "你提醒了吗", sessionKey: "ct-2", timestamp: "2026-08-26T12:30:00.000Z" }) });
+  assert.ok(seenSystem.includes("提醒我吃午饭"), "LLM 上下文中应包含最近记忆（刚才说过的内容）");
+  assert.ok(seenSystem.includes("小明"), "上下文含成员昵称");
+});
+
 test("agent(诊断): 未报昵称第二条消息不再回引导语（R5 首条才是绑定信号，后续用兜底名正常处理）", async () => {
   const stub = new StubLLM(() => ({ text: "回答" }));
   const { ilink } = await makeAgent({
