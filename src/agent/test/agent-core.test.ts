@@ -364,6 +364,22 @@ test("agent(诊断): 提醒到点后 agent 主动给创建者发消息（M4 remi
   const reminderSends = ilink.sent.filter((s) => s.text.includes("吃午饭"));
   assert.ok(reminderSends.some((s) => s.toUserId === "u-1"), "到点后 agent 给创建者发提醒");
 });
+test("agent(诊断): 两名未报昵称成员各自消息不撞兜底名（chat_log fromNick 唯一，诊断遗留）", async () => {
+  const { ilink, memory } = await makeAgent(); // 无画像：全员未报昵称
+  // u-1 首条（引导语，不落 chat_log 兜底名之外）→ 再发普通消息（转给 u-2）
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-1", text: "今天天气不错", timestamp: T1 }) });
+  // u-2 首条 + 普通消息
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-2", text: "我也是", sessionKey: "ct-2", timestamp: "2026-08-26T02:00:00.000Z" }) });
+  const rows = memory.recallRecent(10);
+  const nicks = rows.map((r) => r.fromNick);
+  assert.equal(new Set(nicks).size, nicks.length, `chat_log 中兜底名不得撞号（实际：${nicks.join(",")}）`);
+  assert.ok(nicks.every((n) => /^成员\d+$/.test(n)), "未报昵称成员用兜底名");
+  // u-1 连续第二条消息：保持同一兜底名（稳定，不重编号）
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-1", text: "明天呢", sessionKey: "ct-1", timestamp: "2026-08-26T03:00:00.000Z" }) });
+  const rows2 = memory.recallRecent(10).filter((r) => r.fromUserId === "u-1");
+  assert.equal(new Set(rows2.map((r) => r.fromNick)).size, 1, "u-1 两次消息兜底名一致（稳定）");
+});
+
 test("agent(诊断): 改昵称后 chat_log/画像全量改用新昵称（历史记录同步替换，LLM 上下文一致）", async () => {
   const { ilink, memory } = await makeAgent({
     profiles: [{ sourceAccountId: "bot-2", fromUserId: "u-2", nick: "小李" }],

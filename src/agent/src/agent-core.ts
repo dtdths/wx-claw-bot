@@ -159,8 +159,7 @@ export class Agent {
       // R5：改昵称全量替换（画像 + chat_log/family_memory 历史记录同步新昵称，诊断 #4/#5）
       profile = this.memory.renameMember(memberId, nickCommand);
     }
-    const fallbackNick = `成员${this.memory.listProfiles().length + 1}`;
-    const nick = profile?.nick ?? fallbackNick;
+    const nick = profile?.nick ?? this.memory.assignFallbackNick(memberId);
     const enriched: MessageEvent = { ...event, fromNick: nick };
 
     // 1. 幂等写记忆（R6 第 2/7 步：再收到同键消息只处理一次）

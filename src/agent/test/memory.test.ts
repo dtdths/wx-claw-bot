@@ -65,6 +65,25 @@ test("记忆层: upsertProfile 覆盖更新昵称（不新增行），get/list �
   assert.equal(m.getProfile({ sourceAccountId: "bot-1", fromUserId: "u-9" }), undefined);
 });
 
+test("记忆层: assignFallbackNick 稳定且唯一——同成员复用已有编号，新成员取最大 N+1（诊断遗留）", () => {
+  const m = new MemoryLayer();
+  const a = { sourceAccountId: "bot-1", fromUserId: "u-a" };
+  const b = { sourceAccountId: "bot-1", fromUserId: "u-b" };
+  // 模拟 agent 顺序：分配 → 落 chat_log（带兜底名）→ 下一成员再分配
+  const n1 = m.assignFallbackNick(a); // 首次：max=0 → 成员1
+  m.appendChat(msg({ ...a, fromNick: n1, timestamp: "2026-08-26T01:00:00.000Z" }));
+  const n2 = m.assignFallbackNick(b); // 查到 a 的成员1 → 成员2（原 bug：两人都算成员1）
+  m.appendChat(msg({ ...b, fromNick: n2, timestamp: "2026-08-26T02:00:00.000Z" }));
+  assert.notEqual(n1, n2, "未报昵称成员兜底名不得撞号");
+  assert.ok(/^成员\d+$/.test(n1) && /^成员\d+$/.test(n2));
+  // 稳定性：同成员再次调用返回同一名字（不因人数变化重编号）
+  assert.equal(m.assignFallbackNick(a), n1, "已分配的兜底名保持稳定");
+  // 已报昵称成员不占兜底编号（编号只数未报昵称者）——第三名未报成员取最大 N+1
+  m.upsertProfile({ sourceAccountId: "bot-1", fromUserId: "u-c", nick: "小明" });
+  const n3 = m.assignFallbackNick({ sourceAccountId: "bot-1", fromUserId: "u-d" });
+  assert.equal(n3, "成员3", "新成员取未报昵称者最大编号+1，已报昵称不占号");
+});
+
 test("记忆层: recallRecent 取最近 N 条并按时间序（旧→新）", () => {
   const m = new MemoryLayer();
   for (let i = 1; i <= 5; i++) {

@@ -246,6 +246,33 @@ export class MemoryLayer {
     return this.db.prepare("SELECT * FROM member_profiles ORDER BY nick").all() as unknown as MemberProfile[];
   }
 
+  /**
+   * 兜底昵称分配（R5 未报昵称成员；诊断遗留修复——原实现在 agent 层用 listProfiles().length+1，
+   * 未报昵称者不占画像，导致多人撞「成员1」）。
+   * 规则：① 稳定性——同成员已有兜底名（chat_log 历史）则复用，不因人数变化重编号；
+   * ② 唯一性——新成员取「全库 chat_log 中已出现的 成员N 编号最大值 + 1」，
+   * 已报昵称成员不占编号（他们用真名，编号只数兜底名持有者）。
+   */
+  assignFallbackNick(memberId: MemberId): string {
+    // ① 已有兜底名（含历史）→ 复用
+    const existing = this.db
+      .prepare(
+        `SELECT fromNick FROM chat_log
+         WHERE sourceAccountId = ? AND fromUserId = ? AND fromNick LIKE '成员%' ESCAPE '\\'
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(memberId.sourceAccountId, memberId.fromUserId) as { fromNick: string } | undefined;
+    if (existing) return existing.fromNick;
+    // ② 新分配：全库最大「成员N」编号 + 1
+    const row = this.db
+      .prepare(
+        `SELECT MAX(CAST(substr(fromNick, 3) AS INTEGER)) AS maxN FROM chat_log
+         WHERE fromNick LIKE '成员%' ESCAPE '\\'`,
+      )
+      .get() as { maxN: number | null };
+    return `成员${(row.maxN ?? 0) + 1}`;
+  }
+
   // ---- 家庭记忆（M1：每条带 member 标签；摘要归档的落点，见 M2） ----
 
   rememberFamily(input: { member: string; content: string; kind?: string }): FamilyMemoryRecord {
