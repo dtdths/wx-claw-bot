@@ -7,9 +7,9 @@
  * 多用户识别（D1 边界原则 b）：ilink 只传 (sourceAccountId, fromUserId)，映射在 agent。
  */
 import { expandAudience, withoutSender } from "@wx-claw-bot/contracts";
-import type { Ilink, IlinkEvent, MemberId, MessageEvent } from "@wx-claw-bot/contracts";
+import type { Audience, Ilink, IlinkEvent, MemberId, MessageEvent } from "@wx-claw-bot/contracts";
 import type { LLMProvider, ChatMessage } from "./llm.ts";
-import { MemoryLayer } from "./memory.ts";
+import { MemoryLayer, type ReminderRecord } from "./memory.ts";
 import { ToolRegistry, BUILTIN_SCAN_ROOT } from "./registry.ts";
 import { loadMcpConfig } from "./mcp-client.ts";
 import type { ToolDeps } from "./tools/deps.ts";
@@ -85,6 +85,37 @@ export class Agent {
     this.ilink.on("scan-state", on);
     this.ilink.on("session-expired", on);
     this.ilink.on("notice", on);
+  }
+
+  /** 常驻提醒检查（M4 到点触发回路）：到点未触发 → 按 visibleTo 发送给对应成员 */
+  async runReminderTick(now: string = new Date().toISOString()): Promise<void> {
+    const due = this.memory.listDueReminders(now);
+    for (const rec of due) {
+      const targets = this.resolveReminderAudience(rec);
+      if (targets.length === 0) {
+        this.logger.warn(`[agent] 提醒 ${rec.id} 无可见成员（缺创建者 or 空受众），跳过发送`);
+      } else {
+        const text = `⏰ 提醒：${rec.text}`;
+        await this.sendTo(targets, text, this.sessionKeyOf, "answer");
+      }
+      this.memory.markReminderFired(rec.id);
+    }
+  }
+
+  /** reminders.visibleTo（'self' 或 MemberId[] JSON）→ MemberId[]；'self' 按 creatorMember 展开 */
+  private resolveReminderAudience(rec: ReminderRecord): MemberId[] {
+    let parsed: Audience;
+    try {
+      parsed = JSON.parse(rec.visibleTo) as Audience;
+    } catch {
+      parsed = "self"; // 非法 JSON：fail-safe 仅创建者
+    }
+    if (parsed === "self") {
+      const creator = parseMemberKey(rec.creatorMember);
+      return creator ? [creator] : [];
+    }
+    // MemberId[] 显式受众（R2：可见集合）
+    return parsed.filter((m) => typeof m.sourceAccountId === "string" && typeof m.fromUserId === "string");
   }
 
   private routeEvent(payload: IlinkEvent): void {
@@ -228,6 +259,10 @@ export class Agent {
             memberId: asker.memberId,
             familyIds: this.familyIds(),
           });
+          // M6 ②：remind 工具本身无状态，创建者由编排层补记（到点触发需要知道发给谁）
+          if (tc.name === "remind" && isRemindResult(result)) {
+            this.memory.setReminderCreator(result.reminderId, sessionKeyFor(asker.memberId));
+          }
           // M4：invite_member 结果必须私发 asker（visibleTo:['self']）——二维码属敏感物，
           // 不随 LLM 回复流进广播；私发后给 LLM 的是「已私发」摘要
           if (tc.name === "invite_member" && isInviteResult(result)) {
@@ -335,11 +370,31 @@ export function parseNickCommand(text: string): string | null {
   return nick.length > 0 ? nick : null;
 }
 
-function sessionKeyFor(member: MemberId): string {
+export function sessionKeyFor(member: MemberId): string {
   return `${member.sourceAccountId}\u0000${member.fromUserId}`;
+}
+
+/** memberKey（sessionKeyFor 产物）→ MemberId；非法键返回 null */
+export function parseMemberKey(key: string): MemberId | null {
+  const idx = key.indexOf("\u0000");
+  if (idx <= 0 || idx === key.length - 1) return null;
+  return { sourceAccountId: key.slice(0, idx), fromUserId: key.slice(idx + 1) };
 }
 
 /** invite_member 工具结果形状判定（M4：{qrUrl, hint}） */
 function isInviteResult(v: unknown): v is { qrUrl: string; hint?: string } {
   return typeof v === "object" && v !== null && "qrUrl" in v && typeof (v as { qrUrl: unknown }).qrUrl === "string";
+}
+
+/** remind 工具结果形状判定（M4：{ok, reminderId}） */
+function isRemindResult(v: unknown): v is { reminderId: number } {
+  return typeof v === "object" && v !== null && typeof (v as { reminderId?: unknown }).reminderId === "number";
+}
+
+/**
+ * 触发检查（测试/宿主驱动；生产由 Agent 内部 tick 调用）：到点提醒发送后标记已触发。
+ * 测试 seam：传入显式 now 以模拟时间流逝。
+ */
+export async function scheduleAgentReminders(agent: Agent, now?: string): Promise<void> {
+  await agent.runReminderTick(now);
 }

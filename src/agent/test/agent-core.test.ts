@@ -315,3 +315,33 @@ test("agent(评审修复): invite_member 结果强制私发 asker（M4 visibleTo
   const toXiaoli = ilink.sent.find((s) => s.toUserId === "u-2");
   assert.ok(!toXiaoli?.text.includes("liteapp"), "不得把二维码广播给其他成员");
 });
+
+test("agent(诊断): 提醒到点后 agent 主动给创建者发消息（M4 remind 到点广播）", async () => {
+  const ilink = new FakeIlink();
+  const memory = new MemoryLayer();
+  memory.upsertProfile({ sourceAccountId: "bot-1", fromUserId: "u-1", nick: "小明" });
+  const { ToolRegistry } = await import("../src/registry.ts");
+  const { createAgent, scheduleAgentReminders } = await import("../src/agent-core.ts");
+  const reg = new ToolRegistry();
+  // stub LLM 第一轮调 remind 工具（输入：at/text），第二轮收尾
+  let round = 0;
+  const stub = new StubLLM(() => {
+    round++;
+    if (round === 1) return { text: "", toolCalls: [{ id: "call-1", name: "remind", input: { at: "2026-08-27T12:00:00.000Z", text: "吃午饭" } }] };
+    return { text: "好的，已为你设置 12:00 提醒吃午饭" };
+  });
+  const agent = createAgent({
+    ilink,
+    memory,
+    llm: stub,
+    registry: reg,
+    config: { loadMcp: false },
+    toolDeps: {},
+  });
+  await agent.start();
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-1", text: "问Agent中午12点提醒我吃午饭", sessionKey: "ct-1", timestamp: T1 }) });
+  // 到时（11:59 → 12:00 之后）触发：应主动给创建者发提醒
+  await scheduleAgentReminders(agent, "2026-08-27T12:00:01.000Z");
+  const reminderSends = ilink.sent.filter((s) => s.text.includes("吃午饭"));
+  assert.ok(reminderSends.some((s) => s.toUserId === "u-1"), "到点后 agent 给创建者发提醒");
+});

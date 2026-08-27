@@ -64,7 +64,7 @@ export interface ReminderRecord {
 
 /** 检索候选（M4 recall 工具返回给 agent 的原始素材；LLM 提炼在 agent 层） */
 export interface RecallHit {
-  source: "chat_log" | "family_memory";
+  source: "chat_log" | "family_memory" | "reminders";
   id: number;
   text: string;
   fromNick?: string; // chat_log 来源的发送者昵称
@@ -269,6 +269,13 @@ export class MemoryLayer {
       content: string;
       createdAt: string;
     }>;
+    // 提醒也纳入召回（M4 追问「你提醒了吗」时 LLM 要有真实记忆可查）
+    const remindRows = this.db
+      .prepare(
+        `SELECT id, text, at, firedAt FROM reminders
+         WHERE text LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT ?`,
+      )
+      .all(esc, limit) as Array<{ id: number; text: string; at: string; firedAt: string | null }>;
     const hits: RecallHit[] = [
       ...chatRows.map((r) => ({
         source: "chat_log" as const,
@@ -284,6 +291,13 @@ export class MemoryLayer {
         text: r.content,
         member: r.member,
         timestamp: r.createdAt,
+        matchType: "exact" as const,
+      })),
+      ...remindRows.map((r) => ({
+        source: "reminders" as const,
+        id: r.id,
+        text: `⏰ ${r.text}（触发于 ${r.at}${r.firedAt ? "，已触发" : "，未触发"}）`,
+        timestamp: r.at,
         matchType: "exact" as const,
       })),
     ];
@@ -328,6 +342,16 @@ export class MemoryLayer {
       .run(input.at, input.text, input.visibleTo, input.creatorMember ?? "");
     const row = this.db.prepare("SELECT * FROM reminders WHERE id = ?").get(info.lastInsertRowid) as unknown as ReminderRecord;
     return row;
+  }
+
+  /** 补记创建者（agent 编排层在工具调用后补 creatorMember；remind 工具本身无状态，M6 ②） */
+  setReminderCreator(id: number, creatorMember: string): void {
+    this.db.prepare("UPDATE reminders SET creatorMember = ? WHERE id = ?").run(creatorMember, id);
+  }
+
+  /** 全部提醒（recall 检索用，含未触发/已触发） */
+  listReminders(): ReminderRecord[] {
+    return this.db.prepare("SELECT * FROM reminders ORDER BY at").all() as unknown as ReminderRecord[];
   }
 
   /** 到点未触发（firedAt IS NULL 且 at <= now）——agent 轮询/消息驱动触发用 */

@@ -134,3 +134,12 @@ test("记忆层: reminders 存查（remind 工具落点：创建/到点列表/�
   m.markReminderFired(rec.id);
   assert.equal(m.listDueReminders("2026-08-27T00:00:00.000Z").length, 0, "触发后不再重复到期");
 });
+test("记忆层(诊断): searchPrecise 也能召回 reminders（追问「你提醒了吗」时 LLM 有真实上下文）", () => {
+  const m = new MemoryLayer();
+  m.createReminder({ at: "2026-08-26T12:00:00.000Z", text: "吃午饭", visibleTo: JSON.stringify("self"), creatorMember: "u-1" });
+  const hits = m.searchPrecise("吃午饭");
+  const remindHits = hits.filter((h) => h.source === "reminders");
+  assert.equal(remindHits.length, 1, "remind 内容可被 recall 检索到");
+  assert.match(remindHits[0]!.text, /吃午饭/);
+  assert.match(remindHits[0]!.text, /未触发/);
+});

@@ -134,6 +134,13 @@ async function cmdRun() {
   await agent.start();
   console.log("[*] agent 已启动：全量记忆 → 轻规则受众 → 按需 LLM → 转发/回答。Ctrl+C 退出。\n");
 
+  // 提醒触发回路（M4）：每 10s 检查到点提醒 → 按可见范围发送（agent 无自起计时器，宿主驱动）
+  const reminderTickMs = Number(process.env.REMINDER_TICK_MS ?? 10_000);
+  const reminderTimer = setInterval(() => {
+    agent.runReminderTick().catch((err) => console.error("[!] reminder tick 异常:", String(err)));
+  }, reminderTickMs);
+  reminderTimer.unref();
+
   // 生命周期提示（P8：-14 需人工重登）
   ilink.on("session-expired", async (payload) => {
     if (payload.kind === "session-expired") {
