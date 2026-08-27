@@ -150,7 +150,15 @@ export class Agent {
   private async onMessage(event: MessageEvent): Promise<void> {
     // 0. 身份识别（D1 边界原则 b）：(sourceAccountId, fromUserId) → 画像昵称；未报前用兜底名（R5）
     const memberId: MemberId = { sourceAccountId: event.sourceAccountId, fromUserId: event.fromUserId };
-    const profile = this.memory.getProfile(memberId);
+    const memberKey = sessionKeyFor(memberId);
+    const nickCommand = parseNickCommand(event.text);
+    // 昵称命令先落画像（R5「我是X/改昵称：X」）：让本条消息与后续都以新昵称落库，
+    // 也避免「设置昵称那条消息在 chat_log 里记成兜底名」的时间序错位（诊断 #4）
+    let profile = this.memory.getProfile(memberId);
+    if (nickCommand) {
+      // R5：改昵称全量替换（画像 + chat_log/family_memory 历史记录同步新昵称，诊断 #4/#5）
+      profile = this.memory.renameMember(memberId, nickCommand);
+    }
     const fallbackNick = `成员${this.memory.listProfiles().length + 1}`;
     const nick = profile?.nick ?? fallbackNick;
     const enriched: MessageEvent = { ...event, fromNick: nick };
@@ -162,19 +170,16 @@ export class Agent {
       return;
     }
     // P5：登记该会话最近 sessionKey（回复/转发用；不落库）
-    if (enriched.sessionKey) this.recentSession.set(sessionKeyFor(memberId), enriched.sessionKey);
+    if (enriched.sessionKey) this.recentSession.set(memberKey, enriched.sessionKey);
 
     // 2. 首条 = 绑定信号（R5）：该成员首次出现才回引导语/首标；
     //    首条即报昵称 → 落库+广播；首条未报 → 引导语（仅提问人）
-    const memberKey = sessionKeyFor(memberId);
     // 首条 = 该成员「既无画像、本会话也未引导过」（R5）；
     // 有画像 = 已绑定老成员，直接走正常处理（不重复引导）
     const isFirst = profile === undefined && !this.onboarded.has(memberKey);
-    const nickCommand = parseNickCommand(enriched.text);
     if (isFirst) {
       this.onboarded.add(memberKey); // 首标：无论是否报昵称只记一次
       if (nickCommand) {
-        this.memory.upsertProfile({ sourceAccountId: memberId.sourceAccountId, fromUserId: memberId.fromUserId, nick: nickCommand });
         await this.broadcast(`🔔 系统：新成员加入：${nickCommand}`, "system-notice", memberId);
       } else {
         await this.sendTo(expandAudience("self", memberId), this.config.onboardingText, enriched.sessionKey, "answer");
@@ -182,9 +187,8 @@ export class Agent {
       return;
     }
 
-    // 3. 「我是X / 改昵称：X」→ 画像落库 + 强制广播（R3 谁受影响谁看见；R5 随时改昵称）
+    // 3. 「我是X / 改昵称：X」（非首条）→ 画像已在上方落库；强制广播（R3/R5）
     if (nickCommand) {
-      this.memory.upsertProfile({ sourceAccountId: memberId.sourceAccountId, fromUserId: memberId.fromUserId, nick: nickCommand });
       const notice = `🔔 系统：${nick} 的群昵称已改为 ${nickCommand}`;
       await this.broadcast(notice, "system-notice", memberId);
       return; // 昵称命令不回 LLM

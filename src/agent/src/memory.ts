@@ -224,6 +224,24 @@ export class MemoryLayer {
     return row;
   }
 
+  /**
+   * 改昵称（R5 随时改）：画像 + 该成员历史记录全量替换——
+   * chat_log.fromNick 与 family_memory.member 同步更新，保证 LLM 上下文/检索昵称一致。
+   * （诊断：改昵称后若不改历史，旧记录残留旧名/兜底名）
+   */
+  renameMember(memberId: MemberId, newNick: string): MemberProfile {
+    const old = this.getProfile(memberId);
+    this.upsertProfile({ sourceAccountId: memberId.sourceAccountId, fromUserId: memberId.fromUserId, nick: newNick });
+    this.db
+      .prepare("UPDATE chat_log SET fromNick = ? WHERE sourceAccountId = ? AND fromUserId = ?")
+      .run(newNick, memberId.sourceAccountId, memberId.fromUserId);
+    // family_memory 的 member 标签：只替换该成员此前的旧昵称（无法用 id 关联，按旧昵称替换）
+    if (old && old.nick !== newNick) {
+      this.db.prepare("UPDATE family_memory SET member = ? WHERE member = ?").run(newNick, old.nick);
+    }
+    return this.getProfile(memberId)!;
+  }
+
   listProfiles(): MemberProfile[] {
     return this.db.prepare("SELECT * FROM member_profiles ORDER BY nick").all() as unknown as MemberProfile[];
   }

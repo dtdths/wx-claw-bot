@@ -364,3 +364,22 @@ test("agent(诊断): 提醒到点后 agent 主动给创建者发消息（M4 remi
   const reminderSends = ilink.sent.filter((s) => s.text.includes("吃午饭"));
   assert.ok(reminderSends.some((s) => s.toUserId === "u-1"), "到点后 agent 给创建者发提醒");
 });
+test("agent(诊断): 改昵称后 chat_log/画像全量改用新昵称（历史记录同步替换，LLM 上下文一致）", async () => {
+  const { ilink, memory } = await makeAgent({
+    profiles: [{ sourceAccountId: "bot-2", fromUserId: "u-2", nick: "小李" }],
+  });
+  // 先绑定昵称（首条即报）
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-1", text: "我是小明", timestamp: T1 }) });
+  // 发一条普通消息（小明 → 落 chat_log）
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-1", text: "今天天气不错", timestamp: "2026-08-26T02:00:00.000Z" }) });
+  // 改昵称
+  await ilink.emit("message", { kind: "message", event: ev({ fromUserId: "u-1", text: "改昵称：老明", timestamp: "2026-08-26T03:00:00.000Z" }) });
+  // 画像已更新
+  assert.equal(memory.getProfile({ sourceAccountId: "bot-1", fromUserId: "u-1" })?.nick, "老明");
+  // chat_log 里该成员的历史 fromNick 全量改为 老明（含"我是小明"/"今天天气不错"两条旧记录）
+  const rows = memory.recallRecent(10).filter((r) => r.fromUserId === "u-1");
+  assert.equal(rows.length, 3, "3 条记录（我是小明/天气不错/改昵称）");
+  for (const r of rows) {
+    assert.equal(r.fromNick, "老明", `历史记录 fromNick 应为新昵称（当前 ${r.fromNick}）`);
+  }
+});
