@@ -1,0 +1,18 @@
+{
+  "name": "@wx-claw-bot/agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Agent 本体：共享记忆（SQLite + sqlite-vec）、LLM_PROVIDER、工具注册表、多用户识别",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@wx-claw-bot/contracts": "workspace:*",
+    "sqlite-vec": "^0.1.9"
+  }
+}

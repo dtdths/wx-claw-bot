@@ -1,0 +1,17 @@
+{
+  "name": "@wx-claw-bot/ilink",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "iLink 链接层：协议客户端、多账号登录/扫码、长轮询游标、UIAdapter 插口",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@wx-claw-bot/contracts": "workspace:*"
+  }
+}

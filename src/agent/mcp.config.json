@@ -1,0 +1,10 @@
+{
+  "_comment": "MCP 服务器配置示例（ADR-0003 M6）：stdio 子进程首版；streamable HTTP 留位不实现。servers.name 字段：command 必填、args 可选、trusted 决定来源信任——mcp 默认谨慎，trusted=false 不连接不注册。真实凭据/命令按部署调整，本文件可提交（无敏感物）。",
+  "servers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+      "trusted": false
+    }
+  }
+}
